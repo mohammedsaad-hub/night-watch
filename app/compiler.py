@@ -513,7 +513,8 @@ def kind_of(t):
     if re.search(r"\bmemo\b|\bnote\b|wrote", t):
         return "last"
     if re.search(r"\bmethod\b|how (the|their) password was reset|reset (by|via|through)|was reset by|"
-                 r"reset\b.*\b(done|made|performed|carried out) (by|via|through|using)", t):
+                 r"reset\b.*\b(done|made|performed|carried out) (by|via|through|using)", t) \
+            and re.search(r"latest|\blast\b|most recent|earlier|previous|prior", t):
         return "last"
     if re.search(r"\bnew device (id|identifier)\b|device (they|the customer) (moved|changed|switched) to|"
                  r"moved (their|the) account to|(switched|changed|moved) to\b|new device\b.*(latest|last|most recent)|"
@@ -731,14 +732,14 @@ EVENT_PHRASES = [
     (r"age band|age group|\baged?\b", "event.customer.age_band"),
     (r"segment", "event.customer.segment"),
     (r"usual (city|district|place)|home (city|district|geo|town)", "event.customer.home_geo"),
-    (r"customer'?s? (id|identifier)|customer id", "event.customer.id"),
+    (r"customer'?s? (id|identifier)|customer id|which customer|^\s*(the |this )?customer\s*$", "event.customer.id"),
+    (r"saved payee'?s? bank|beneficiary'?s? bank", "event.beneficiary.bank"),
+    (r"saved payee'?s? name|beneficiary'?s? name", "event.beneficiary.name"),
+    (r"saved (as a )?payee|beneficiary", "event.beneficiary.account_id"),
     (r"payee'?s? bank|counterparty'?s? bank|bank of the payee|receiving bank", "event.counterparty.bank"),
     (r"payee'?s? name|name of the payee|counterparty'?s? name", "event.counterparty.name"),
     (r"payee'?s? account|payee account|counterparty'?s? account", "event.counterparty.account_id"),
     (r"first paid|first_seen|date .* first", "event.counterparty.first_seen"),
-    (r"saved payee'?s? bank|beneficiary'?s? bank", "event.beneficiary.bank"),
-    (r"saved payee'?s? name|beneficiary'?s? name", "event.beneficiary.name"),
-    (r"saved (as a )?payee|beneficiary", "event.beneficiary.account_id"),
     (r"\bagent\b", "event.agent_id"),
     (r"\bcard (id|used|identifier)|which card", "event.card_id"),
     (r"merchant'?s? country|country of the merchant|merchant.*\bcountry|country.*merchant", "event.merchant.country"),
