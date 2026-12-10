@@ -81,3 +81,25 @@ async def main():
         check("iso balance", await post(dict(tr(2,1,100), session_id=sid2)), {"decision":"APPROVE","balance_after":19900})
     print("FAILS", fails)
 asyncio.run(main())
+
+async def multi_gap():
+    """Three consecutive lost seqs: the waiting event must be answered after ~1 gap, not 3."""
+    sid = "G-" + uuid.uuid4().hex[:6]
+    async with httpx.AsyncClient(base_url=BASE, timeout=10) as c:
+        T = "2026-12-10T22:00:00+06:00"
+        await c.post("/decide", json={"session_id": sid, "seq": 1, "type": "SESSION_START", "ts": T, "received_at": T,
+            "config": {"night_start": T, "night_end": "2026-12-11T04:00:00+06:00", "hold_capacity_per_hour": 1, "gap_timeout_ms": 1500,
+                       "accounts": [], "rules": {"version": "x", "default": {"decision": "APPROVE", "reason": "NONE"}, "rules": []}}})
+        t0 = time.time()
+        r = await c.post("/decide", json={"session_id": sid, "seq": 5, "type": "SIM_SWAP", "ts": "2026-12-10T22:05:00+06:00",
+                                          "received_at": "2026-12-10T22:05:00+06:00", "customer": C})
+        dt = time.time() - t0
+        ok = r.status_code == 200 and dt < 2.5
+        r2 = await c.post("/decide", json={"session_id": sid, "seq": 3, "type": "SIM_SWAP", "ts": "2026-12-10T22:03:00+06:00",
+                                           "received_at": "2026-12-10T22:03:00+06:00", "customer": C})
+        ok = ok and r2.status_code == 409 and r2.json() == {"error": "STALE_SEQ"}
+        print(("ok  " if ok else "FAIL") + f" multi-gap answered in {dt:.2f}s, late seq 3 -> {r2.status_code} {r2.json()}")
+        global fails
+        fails += 0 if ok else 1
+asyncio.run(multi_gap())
+print("FAILS", fails)

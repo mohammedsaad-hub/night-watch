@@ -76,6 +76,7 @@ class Session:
         self.responses = {}  # seq -> (status, body, payload_key)
         self.given_up = set()
         self.pending = {}  # seq -> (event, key, future)
+        self.arrived = {}  # seq -> loop time the pending event arrived
         self.next_seq = 1
         self.timer = None
         self.timer_seq = None
@@ -99,6 +100,7 @@ class Session:
             return 409, {"error": "STALE_SEQ"}
         fut = asyncio.get_running_loop().create_future()
         self.pending[seq] = (ev, key, fut)
+        self.arrived[seq] = asyncio.get_running_loop().time()
         self.drain()
         return await asyncio.shield(fut)
 
@@ -106,6 +108,7 @@ class Session:
         while self.next_seq in self.pending:
             seq = self.next_seq
             ev, key, fut = self.pending.pop(seq)
+            self.arrived.pop(seq, None)
             try:
                 status, body = self.process(ev)
             except Exception:
@@ -118,13 +121,16 @@ class Session:
         self._arm_timer()
 
     def _arm_timer(self):
+        # Wait gap_timeout_ms from the arrival of the oldest event stuck behind the gap.
         if self.pending:
             if self.timer is None or self.timer_seq != self.next_seq:
                 if self.timer is not None:
                     self.timer.cancel()
                 self.timer_seq = self.next_seq
                 loop = asyncio.get_running_loop()
-                self.timer = loop.call_later(self.gap_ms / 1000.0, self._give_up, self.next_seq)
+                oldest = min(self.arrived.values()) if self.arrived else loop.time()
+                delay = max(0.0, oldest + self.gap_ms / 1000.0 - loop.time())
+                self.timer = loop.call_later(delay, self._give_up, self.next_seq)
         elif self.timer is not None:
             self.timer.cancel()
             self.timer = None
@@ -134,8 +140,11 @@ class Session:
         self.timer = None
         self.timer_seq = None
         if self.next_seq == seq and seq not in self.pending and self.pending:
-            self.given_up.add(seq)
-            self.next_seq += 1
+            # Give up every missing slot below the first event that is waiting.
+            first = min(self.pending)
+            while self.next_seq < first:
+                self.given_up.add(self.next_seq)
+                self.next_seq += 1
         self.drain()
 
     # ---------- processing ----------
