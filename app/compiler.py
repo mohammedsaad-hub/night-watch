@@ -164,24 +164,60 @@ def split_top(s, conj):
     return [p for p in parts if p]
 
 
-def split_list(s):
-    """Items of a spoken list 'a, b, and c' / 'a; b; or c'."""
-    items = []
-    depth_tokens = re.split(r"(;|,)", s)
-    cur = ""
-    for tok in depth_tokens:
-        if tok in (",", ";"):
-            items.append(cur)
-            cur = ""
-        else:
-            cur += tok
-    items.append(cur)
+def split_list(s, n=None):
+    """Items of a spoken list 'a, b, and c' / 'a; b; or c'. A nested list inside it ends at its own
+    closing conjunction ('..., or c' for any one of these, '..., and c' for all of these) or after
+    its stated count ('three things: ...')."""
+    raw = [r for r in re.split(r"\s*[;,]\s*", s)]
+    items = []  # (conj, text)
+    for r in raw:
+        mc = re.match(r"\s*(and|or)\s+(.*)$", r)
+        conj, txt = (mc.group(1), mc.group(2)) if mc else (None, r)
+        txt = clean(txt)
+        if not txt:
+            continue
+        # value-list continuation ("3", "and \"B\"", "50000 or ...") belongs to the previous item
+        if items and (not is_leafy(txt) or re.fullmatch(r"(qq\d+qq|[\w+-]+)", txt)
+                      or re.match(r"(qq\d+qq|-?\d+)(\s|$)", txt)):
+            pc, pt = items[-1]
+            items[-1] = (pc, pt + ", " + (conj + " " if conj else "") + txt)
+            continue
+        items.append((conj, txt))
     out = []
-    for it in items:
-        it = clean(it)
-        if it:
-            out.append(it)
-    return merge_fragments(out)
+    i = 0
+    while i < len(items):
+        conj, txt = items[i]
+        mh = NESTED_HEADER.search(txt)
+        if mh:
+            head = txt[: txt.index(":", mh.start())]
+            inner_any = bool(re.search(r"\b(any|at least one|either)\b", head))
+            mcount = re.search(r"\b(\w+) (things|conditions)\b", head)
+            k = None
+            if mcount:
+                w = mcount.group(1)
+                k = NUM_WORDS.get(w, int(w) if w.isdigit() else None)
+            want = "or" if inner_any else "and"
+            j = i
+            if k:
+                j = min(i + k - 1, len(items) - 1)
+            else:
+                j = len(items) - 1
+                for q in range(i + 1, len(items)):
+                    if items[q][0] == want:
+                        j = q
+                        break
+            parts = [txt] + [((c + " ") if c else "") + t for c, t in items[i + 1:j + 1]]
+            out.append(", ".join(parts))
+            i = j + 1
+            continue
+        out.append(txt)
+        i += 1
+    return out
+
+
+NESTED_HEADER = re.compile(r"(?<!contains )(?<!contain )\b(all|any one|any|at least one|each|every|either one) of "
+                           r"(these|the following)\b[^:]*:|\b\w+ (things|conditions)\b[^:]*:")
+
 
 
 def is_leafy(p):
@@ -191,7 +227,8 @@ def is_leafy(p):
 def merge_fragments(parts, joiner=", "):
     out = []
     for p in parts:
-        if out and (not is_leafy(p) or re.fullmatch(r"(qq\d+qq|[\w+-]+)", p.strip())):
+        if out and (not is_leafy(p) or re.fullmatch(r"(qq\d+qq|[\w+-]+)", p.strip())
+                    or re.match(r"(qq\d+qq|-?\d+)(\s|$)", p.strip())):
             out[-1] = out[-1] + joiner + p
         else:
             out.append(p)
@@ -220,6 +257,9 @@ def parse_condition(s, quotes):
     s = re.sub(r"\bor (more|less|fewer|older|above|below)\b", r"or_\1", s)
     s = re.sub(r"\bmissing or null\b", "missing_or_null", s)
     s = re.sub(r"\bcity or district\b", "city_or_district", s)
+    s = re.sub(r",\s*((?:not counting|counting|including|not including|excluding|without counting) (?:this|the current) "
+               r"(?:one|event|payment|transfer)|(?:this|the current) one (?:also )?(?:included|counted|counts))\s*(,?)",
+               lambda m: " " + m.group(1).replace(" ", "_") + " ", s)
     s = re.sub(r"\bdistrict or city\b", "city_or_district", s)
     s = re.sub(r"\bnull or missing\b", "missing_or_null", s)
     s = re.sub(r"\s+", " ", s)
@@ -244,7 +284,9 @@ def _parse(s, quotes, kinds):
     if mlist and (mlist.group(3) or re.match(r"(any one|any|at least one|all|each|every)\s+of\s+(these|the following)", s)):
         head = s[: s.index(":")]
         body = mlist.group(4)
-        items = split_list(body)
+        cnt = mlist.group(2)
+        cnt = NUM_WORDS.get(cnt, int(cnt) if cnt and cnt.isdigit() else None) if cnt else None
+        items = split_list(body, cnt)
         # the last item usually carries "and"/"or"
         items = [clean(i) for i in items]
         kids = [_parse(i, quotes, kinds) for i in items]
@@ -278,6 +320,8 @@ def _parse(s, quotes, kinds):
 def unprotect(s, kinds):
     s = re.sub(r"kk(\d+)kk", lambda m: kinds[int(m.group(1))], s)
     s = s.replace("missing_or_null", "missing or null").replace("city_or_district", "city or district")
+    s = re.sub(r"\b(not_counting|counting|including|not_including|excluding|without_counting|this_one|the_current)_\w+",
+               lambda m: m.group(0).replace("_", " "), s)
     return re.sub(r"\bor_(\w+)", r"or \1", s)
 
 
@@ -642,7 +686,7 @@ def resolve_fact(ft, full, op, value, quotes):
         feat = match_feature(t)
         if feat is not None and not feat.startswith("unknown."):
             return feat
-    if isinstance(value, bool) and re.search(r"(usual|home) (city|district|place|geo|town)", t):
+    if (isinstance(value, bool) or re.match(r"\s*whether\b", t)) and re.search(r"(usual|home) (city|district|place|geo|town)", t):
         return "txn.geo_is_home"
     # ---- built-in facts
     if re.search(r"could still spend|available balance|balance|can still spend|left to spend", t):
