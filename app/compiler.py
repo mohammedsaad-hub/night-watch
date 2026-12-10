@@ -15,7 +15,10 @@ REASONS = [
     ("social engineering scam", "SOCIAL_ENGINEERING_SCAM"), ("card testing", "CARD_TESTING"),
     ("dormant reactivation", "DORMANT_REACTIVATION"), ("no fraud reason", "NONE"),
 ]
-DECISION_RE = re.compile(r"\b(approve|hold|decline)(?:s|d)?\b(?:\s+(?:it|this|the (?:event|payment|transaction)))?")
+DECISION_RE = re.compile(r"\b(approve|hold|decline)\b(?:\s+(?:it|this|the (?:event|payment|transaction|transfer)))?"
+                         r"(?=\s+(?:it\b|this\b|the (?:event|payment|transaction|transfer)\b|for the analysts|as\b|with no)|"
+                         r"\s*[,.;]|\s+and\b|\s*$)")
+DECISION_LOOSE_RE = re.compile(r"\b(approve|hold|decline)\b(?:\s+(?:it|this))?")
 STOP_RE = re.compile(r"(?:,|;)?\s*(?:and\s+|then\s+)?(?:don't|do not|never)\s+check\s+any\s+further\s+rules|"
                      r"(?:,|;)?\s*(?:and\s+|then\s+)?keep\s+checking\s+the\s+rest(?:\s+of\s+the\s+rules)?")
 FREEZE_RE = re.compile(r"(?:,|;)?\s*(?:and\s+|then\s+)?freez(?:e|ing)\s+the\s+account")
@@ -48,10 +51,7 @@ def compile_rule(text):
     t, quotes = protect_quotes(t)
     low = t.lower()
 
-    m = None
-    for mm in DECISION_RE.finditer(low):
-        m = mm
-        break
+    m = DECISION_RE.search(low) or DECISION_LOOSE_RE.search(low)
     if m is None:
         raise CompileError("no decision")
     decision = m.group(1).upper()
@@ -89,7 +89,7 @@ def extract_condition(low, m):
             continue
         keep.append(s)
     s = " ".join(keep)
-    md = DECISION_RE.search(s)
+    md = DECISION_RE.search(s) or DECISION_LOOSE_RE.search(s)
     if md is None:
         raise CompileError("decision lost")
     before = s[:md.start()]
@@ -197,6 +197,18 @@ def merge_fragments(parts, joiner=", "):
     return out
 
 
+def flatten(c):
+    for k in ("all", "any"):
+        if k in c:
+            kids = [flatten(x) for x in c[k]]
+            if len(kids) == 1:
+                return kids[0]
+            return {k: kids}
+    if "not" in c:
+        return {"not": flatten(c["not"])}
+    return c
+
+
 def parse_condition(s, quotes):
     kinds = []
 
@@ -208,7 +220,7 @@ def parse_condition(s, quotes):
     s = re.sub(r"\bmissing or null\b", "missing_or_null", s)
     s = re.sub(r"\bnull or missing\b", "missing_or_null", s)
     s = re.sub(r"\s+", " ", s)
-    return _parse(clean(s), quotes, kinds)
+    return flatten(_parse(clean(s), quotes, kinds))
 
 
 def _parse(s, quotes, kinds):
