@@ -218,6 +218,8 @@ def parse_condition(s, quotes):
     s = KIND_LIST_RE.sub(prot, s)
     s = re.sub(r"\bor (more|less|fewer|older|above|below)\b", r"or_\1", s)
     s = re.sub(r"\bmissing or null\b", "missing_or_null", s)
+    s = re.sub(r"\bcity or district\b", "city_or_district", s)
+    s = re.sub(r"\bdistrict or city\b", "city_or_district", s)
     s = re.sub(r"\bnull or missing\b", "missing_or_null", s)
     s = re.sub(r"\s+", " ", s)
     return flatten(_parse(clean(s), quotes, kinds))
@@ -264,13 +266,17 @@ def _parse(s, quotes, kinds):
         if len(parts) >= 2:
             key = "all" if conj == "and" else "any"
             return {key: [_parse(p, quotes, kinds) for p in parts]}
-    return parse_leaf(s, quotes, kinds)
+    try:
+        return parse_leaf(s, quotes, kinds)
+    except CompileError:
+        # Unmappable phrase: treat as an undefined fact (reads as missing) and keep the rest of the rule.
+        return {"fact": "unknown." + re.sub(r"\W+", "_", unprotect(s, kinds))[:40], "op": "eq", "value": None}
 
 
 # ---------------------------------------------------------------- leaves
 def unprotect(s, kinds):
     s = re.sub(r"kk(\d+)kk", lambda m: kinds[int(m.group(1))], s)
-    s = s.replace("missing_or_null", "missing or null")
+    s = s.replace("missing_or_null", "missing or null").replace("city_or_district", "city or district")
     return re.sub(r"\bor_(\w+)", r"or \1", s)
 
 
@@ -457,7 +463,8 @@ def inc_of(t):
 def kind_of(t):
     if re.search(r"\bmemo\b|\bnote\b|wrote", t):
         return "last"
-    if re.search(r"\bmethod\b|how (the|their) password was reset|reset (by|via|through)|was reset by", t):
+    if re.search(r"\bmethod\b|how (the|their) password was reset|reset (by|via|through)|was reset by|"
+                 r"reset\b.*\b(done|made|performed|carried out) (by|via|through|using)", t):
         return "last"
     if re.search(r"\bnew device (id|identifier)\b|device (they|the customer) (moved|changed|switched) to|"
                  r"moved (their|the) account to|(switched|changed|moved) to\b|"
@@ -600,7 +607,7 @@ def resolve_fact(ft, full, op, value, quotes):
         if re.search(r"confirmed .*fraud|fraudster", f):
             return ("counterparty.confirmed_fraud", "eq", not neg)
         if re.search(r"home|usual (city|district|place)", f) and re.search(r"\bgeo|made|place|city|district|from|in\b", f):
-            if re.search(r"outside|away from|not in|other than|somewhere other|elsewhere", f):
+            if re.search(r"outside|away from|\bnot\b|n't\b|other than|somewhere other|elsewhere|different", f):
                 return ("txn.geo_is_home", "eq", False)
             return ("txn.geo_is_home", "eq", True)
         if re.search(r"login (worked|succeeded|was successful)|logged in successfully|succe", f) and "login" in f:
@@ -629,6 +636,8 @@ def resolve_fact(ft, full, op, value, quotes):
         feat = match_feature(t)
         if feat is not None and not feat.startswith("unknown."):
             return feat
+    if isinstance(value, bool) and re.search(r"(usual|home) (city|district|place|geo|town)", t):
+        return "txn.geo_is_home"
     # ---- built-in facts
     if re.search(r"could still spend|available balance|balance|can still spend|left to spend", t):
         return "account.balance"
@@ -682,7 +691,7 @@ EVENT_PHRASES = [
     (r"saved (as a )?payee|beneficiary", "event.beneficiary.account_id"),
     (r"\bagent\b", "event.agent_id"),
     (r"\bcard (id|used|identifier)|which card", "event.card_id"),
-    (r"merchant'?s? country|country of the merchant", "event.merchant.country"),
+    (r"merchant'?s? country|country of the merchant|merchant.*\bcountry|country.*merchant", "event.merchant.country"),
     (r"merchant'?s? categor|what the merchant sells|merchant sells|category of the merchant", "event.merchant.category"),
     (r"\bmerchant\b", "event.merchant.id"),
     (r"entry mode|how the card was used", "event.entry_mode"),

@@ -50,6 +50,7 @@ def build_ruleset(raw):
             log.warning("compile failed for %s: %s", r.get("id"), exc)
             ok = False
             continue
+        log.info("compiled %s: %s", r.get("id"), json.dumps(c, ensure_ascii=False))
         c = dict(c)
         c["id"] = r.get("id")
         c["priority"] = r.get("priority", 0)
