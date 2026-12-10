@@ -66,7 +66,8 @@ Must run with **one worker**: all night state is in memory.
 pip install -r requirements-dev.txt
 python tests/replay.py <Night_Watch_Night_0.json> http://127.0.0.1:8765   # practice night, field-by-field diff
 python tests/edge.py http://127.0.0.1:8765                                  # validation, idempotency, ordering, ledger
-PYTHONPATH=. python tests/phrasings.py && PYTHONPATH=. python tests/phrasings2.py && PYTHONPATH=. python tests/structure.py
+for t in phrasings phrasings2 phrasings3 phrasings4 phrasings5 structure; do PYTHONPATH=. python tests/$t.py; done
+PYTHONPATH=. python tests/fuzz.py 1 500 2   # round-trip fuzzer: random rule -> desk-style English -> compiler -> compare
 ```
 
 ## Deployment
