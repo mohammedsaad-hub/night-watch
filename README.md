@@ -49,7 +49,9 @@ The desk follows fixed conventions (Rule Language §1.7), so the compiler is det
 4. Parse comparator and value with strict typing (`the number 1`, `the string "7000"`, enums in plain words).
 
 Compiled rules are evaluated in `priority`, then `id` order; `stop` ends evaluation. The final decision is the
-strictest matched decision (DECLINE > HOLD > APPROVE); reason codes are the matched rules' reasons in evaluation order.
+strictest matched decision (DECLINE > HOLD > APPROVE); `reason_codes` lists, in evaluation order, the reasons of
+the matched rules whose decision is that winning decision; `matched_rules` lists every matched rule.
+A duplicate delivery (same `session_id`, `seq` and payload, `received_at` may differ) gets the first answer again.
 
 ## Run locally
 

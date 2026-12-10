@@ -220,8 +220,11 @@ class Session:
                 facts[name] = None if v is MISSING else v
         if matched:
             decision = max((r["then"]["decision"] for r in matched), key=lambda d: SEVERITY.get(d, 0))
+            # Organizer clarification: reasons only from matched rules whose decision is the winning one.
             reasons = []
             for r in matched:
+                if r["then"]["decision"] != decision:
+                    continue
                 rc = r["then"]["reason"]
                 if rc not in reasons:
                     reasons.append(rc)

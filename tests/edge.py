@@ -60,7 +60,7 @@ async def main():
         # FRAUD releases 6000 -> 16000; payee X-9 confirmed fraud
         check("after release", await post(ev(7,"REMITTANCE_IN",6,customer=C,account_id="A-1",amount=1,source_country="AE")), {"balance_after":16001})
         # seq 8: 9500 -> both rules match; strictest DECLINE, freeze
-        check("decline+freeze", await post(tr(8,7,9500)), {"decision":"DECLINE","reason_codes":["ACCOUNT_TAKEOVER","MULE_ACTIVITY"],"matched_rules":["R-A","R-B"],
+        check("decline+freeze", await post(tr(8,7,9500)), {"decision":"DECLINE","reason_codes":["ACCOUNT_TAKEOVER"],"matched_rules":["R-A","R-B"],
               "actions":[{"type":"FREEZE","account_id":"A-1"}],"balance_after":16001})
         check("frozen", await post(tr(9,8,10)), {"decision":"DECLINE","reason_codes":["ACCOUNT_FROZEN"],"balance_after":16001})
         # out of order: send 11 then 10
