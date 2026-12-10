@@ -97,6 +97,7 @@ def extract_condition(low, m):
     lead = re.match(r"\s*(if|when|whenever|in case|should|where)\b", before)
     if lead and re.search(r"\w", before[lead.end():]):
         cond = before[lead.end():]
+        cond = re.sub(r"\b(put|place|send|mark|treat|flag)\s+(it|this|the (?:event|payment|transaction|transfer))\s*(on|for|as)?\s*$", "", cond.strip())
         cond = re.sub(r"[,;]?\s*(then)?\s*$", "", cond.strip())
     else:
         # Outcome first: "... decline it as X and freeze the account when/if <cond>"
