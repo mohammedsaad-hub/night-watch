@@ -115,7 +115,8 @@ def extract_condition(low, m):
 NUM_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}
 
 # Event-kind lists that contain "and"/"or" are protected before splitting.
-KIND = r"(?:an?\s+|the\s+)?(?:transfers?|mfs cash-?outs?|cash-?outs?|card payments?|bill payments?|logins?|log-?ins?)"
+KIND = (r"(?:an?\s+|the\s+)?(?:transfers?|mfs cash-?outs?|cash-?outs?|card payments?|bill payments?|logins?|log-?ins?|"
+        r"logged in|made (?:a\s+)?transfers?|sent (?:a\s+)?transfers?|tried to log in)")
 KIND_LIST_RE = re.compile(KIND + r"(?:\s*(?:,\s*or|,\s*and|,|\bor\b|\band\b)\s*" + KIND + r")+")
 COMPARATOR_HINT = re.compile(
     r"\b(or more|or less|at least|no more than|at most|more than|less than|fewer than|equals?|equal to|"
@@ -203,6 +204,9 @@ def parse_condition(s, quotes):
         kinds.append(m.group(0))
         return f" kk{len(kinds) - 1}kk "
     s = KIND_LIST_RE.sub(prot, s)
+    s = re.sub(r"\bor (more|less|fewer|older|above|below)\b", r"or_\1", s)
+    s = re.sub(r"\bmissing or null\b", "missing_or_null", s)
+    s = re.sub(r"\bnull or missing\b", "missing_or_null", s)
     s = re.sub(r"\s+", " ", s)
     return _parse(clean(s), quotes, kinds)
 
@@ -253,7 +257,9 @@ def _parse(s, quotes, kinds):
 
 # ---------------------------------------------------------------- leaves
 def unprotect(s, kinds):
-    return re.sub(r"kk(\d+)kk", lambda m: kinds[int(m.group(1))], s)
+    s = re.sub(r"kk(\d+)kk", lambda m: kinds[int(m.group(1))], s)
+    s = s.replace("missing_or_null", "missing or null")
+    return re.sub(r"\bor_(\w+)", r"or \1", s)
 
 
 RAILS = {"npsb": "NPSB", "beftn": "BEFTN", "rtgs": "RTGS", "internal": "INTERNAL"}
@@ -363,27 +369,33 @@ def parse_leaf(s, quotes, kinds):
         for pat, o in ((r"\bno more than\s+(?:the number\s+)?" + VALUE_NUM, "lte"),
                        (r"\bat most\s+(?:the number\s+)?" + VALUE_NUM, "lte"),
                        (r"\bat least\s+(?:the number\s+)?" + VALUE_NUM, "gte"),
-                       (r"(?:the number\s+)?" + VALUE_NUM + r"(?:\s+(?:taka|minutes?|days?|percent|%|times?|hours?))?"
-                        r"(?:\s+\w+){0,6}?\s+or more\b", "gte"),
-                       (r"(?:the number\s+)?" + VALUE_NUM + r"(?:\s+(?:taka|minutes?|days?|percent|%|times?|hours?))?"
-                        r"(?:\s+\w+){0,6}?\s+or less\b", "lte"),
-                       (r"(?:the number\s+)?" + VALUE_NUM + r"(?:\s+(?:taka|minutes?|days?|percent|%|times?|hours?))?"
-                        r"(?:\s+\w+){0,6}?\s+or fewer\b", "lte"),
                        (r"\bmore than\s+(?:the number\s+)?" + VALUE_NUM, "gt"),
                        (r"\b(?:less|fewer) than\s+(?:the number\s+)?" + VALUE_NUM, "lt")):
             m = re.search(pat, full)
-            if m:
+            if m and not (o == "gt" and re.search(r"\bno\s+$", full[:m.start()])):
                 op, value = o, int(m.group(1))
-                kept = re.sub(r"(?:the number\s+)?-?\d+", " NUM ", m.group(0), count=1)
-                kept = re.sub(r"\b(or more|or less|or fewer|at least|at most|no more than|more than|less than|fewer than)\b",
-                              " ", kept)
+                kept = re.sub(r"\b(no more than|at most|at least|more than|less than|fewer than)\s+(the number\s+)?-?\d+",
+                              " NUM ", m.group(0))
                 fact_text = full[:m.start()] + " " + kept + " " + full[m.end():]
                 break
+        if op is None:
+            mo = re.search(r"\bor (more|less|fewer)\b", full)
+            if mo:
+                nums = list(re.finditer(r"(?:the number\s+)?(-?\d+)", full[:mo.start()]))
+                if nums:
+                    n = nums[-1]
+                    op = "gte" if mo.group(1) == "more" else "lte"
+                    value = int(n.group(1))
+                    fact_text = full[:n.start()] + " NUM " + full[n.end():mo.start()] + " " + full[mo.end():]
     if op is None:
         m = re.search(r"\b(?:equals|is equal to|is exactly|equal to|is|was|are)\s+(the number -?\d+|the string qq\d+qq|"
                       r"qq\d+qq|-?\d+|true|false|null)\b(.*)$", full)
         if m:
             op, value, fact_text = "eq", parse_value_token(m.group(1), quotes), full[:m.start()] + " " + m.group(2)
+    if op is None:
+        m = re.search(r"(qq\d+qq)\s*$", full)
+        if m:
+            op, value, fact_text = "eq", parse_value_token(m.group(1), quotes), full[:m.start()]
     fact = resolve_fact(fact_text, full, op, value, quotes)
     if isinstance(fact, tuple):  # (fact, op, value) from an implicit phrase
         return {"fact": fact[0], "op": fact[1], "value": fact[2]}
@@ -436,6 +448,7 @@ def kind_of(t):
     if re.search(r"\bmethod\b|how (the|their) password was reset|reset (by|via|through)|was reset by", t):
         return "last"
     if re.search(r"\bnew device (id|identifier)\b|device (they|the customer) (moved|changed|switched) to|"
+                 r"moved (their|the) account to|(switched|changed|moved) to\b|"
                  r"device (it was|they) moved to|which device|the device after", t):
         return "last"
     if re.search(r"\b(largest|biggest|highest|maximum|max|single largest|largest single)\b", t):
@@ -460,7 +473,8 @@ def feature_attrs(t):
     special = set()
     if re.search(r"sim\b.*swap|swap.*\bsim|sim card was replaced|sim was replaced|new sim", t):
         types = {"SIM_SWAP"}
-    elif re.search(r"password (was |had been )?reset|reset (their|the) password|password reset", t):
+    elif re.search(r"password (was |had been )?reset|reset (their|the) password|password reset|reset method|"
+                   r"method .*reset|(latest|last|most recent) reset", t):
         types = {"PASSWORD_RESET"}
     elif re.search(r"device change|changed (their |the )?device|moved (the|their) account|switched devices?|"
                    r"new device|changed devices|device was changed", t):
@@ -538,6 +552,12 @@ def match_feature(t):
             if lf != want:
                 continue
         cands.append(name)
+    if not cands and kind in ("sum", "count", "max") and types:
+        for name, spec in FEATURES.items():
+            if spec["kind"] == kind and spec["types"] > types and (spec["window"] or None) == window \
+                    and _feature_filter_name(spec) == filt and (key is None or spec["key"] == key) \
+                    and not (spec["types"] - types - {"LOGIN"}):
+                cands.append(name)
     if not cands:
         return "unknown." + re.sub(r"\W+", "_", t)[:40]
     if len(cands) > 1 and inc is not None:
@@ -593,6 +613,10 @@ def resolve_fact(ft, full, op, value, quotes):
     # age band with gte phrasing: "aged 60 or more" -> 60+
     if re.search(r"\baged?\b|age band", t + " " + f) and op in ("gte",) and value == 60 and "age" in f:
         return ("event.customer.age_band", "eq", "60+")
+    if window_of(t) is not None:
+        feat = match_feature(t)
+        if feat is not None and not feat.startswith("unknown."):
+            return feat
     # ---- built-in facts
     if re.search(r"could still spend|available balance|balance|can still spend|left to spend", t):
         return "account.balance"
@@ -618,6 +642,8 @@ def resolve_fact(ft, full, op, value, quotes):
     if feat is not None and not feat.startswith("unknown."):
         return feat
     # ---- event fields
+    if feat is not None and window_of(t) is not None:
+        return feat
     ef = event_field_of(t)
     if ef:
         return ef
@@ -648,7 +674,7 @@ EVENT_PHRASES = [
     (r"merchant'?s? categor|what the merchant sells|merchant sells|category of the merchant", "event.merchant.category"),
     (r"\bmerchant\b", "event.merchant.id"),
     (r"entry mode|how the card was used", "event.entry_mode"),
-    (r"biller|kind of bill|bill categor|type of bill", "event.biller_category"),
+    (r"biller|kind of bill|bill categor|type of bill|bill is for|bill was for|bill type|what the bill", "event.biller_category"),
     (r"remittance came from|source country|country .* remittance|remittance .* country|sent from abroad", "event.source_country"),
     (r"who paid the salary|salary (source|payer)|employer|paid the salary|source of the salary", "event.source"),
     (r"old device|device before|previous device", "event.old_device_id"),
