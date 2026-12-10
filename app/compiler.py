@@ -384,27 +384,28 @@ def parse_leaf(s, quotes, kinds):
             op, fact_text = "neq", full[:m.start()]
             value = parse_value_token(m.group(1), quotes)
     if op is None:
+        # Pick the LAST comparator in the leaf: earlier ones belong to filters ("of at least 10000 Taka").
+        cands = []
         for pat, o in ((r"\bno more than\s+(?:the number\s+)?" + VALUE_NUM, "lte"),
                        (r"\bat most\s+(?:the number\s+)?" + VALUE_NUM, "lte"),
                        (r"\bat least\s+(?:the number\s+)?" + VALUE_NUM, "gte"),
                        (r"\bmore than\s+(?:the number\s+)?" + VALUE_NUM, "gt"),
                        (r"\b(?:less|fewer) than\s+(?:the number\s+)?" + VALUE_NUM, "lt")):
-            m = re.search(pat, full)
-            if m and not (o == "gt" and re.search(r"\bno\s+$", full[:m.start()])):
-                op, value = o, int(m.group(1))
+            for m in re.finditer(pat, full):
+                if o == "gt" and re.search(r"\bno\s+$", full[:m.start()]):
+                    continue
                 kept = re.sub(r"\b(no more than|at most|at least|more than|less than|fewer than)\s+(the number\s+)?-?\d+",
                               " NUM ", m.group(0))
-                fact_text = full[:m.start()] + " " + kept + " " + full[m.end():]
-                break
-        if op is None:
-            mo = re.search(r"\bor (more|less|fewer)\b", full)
-            if mo:
-                nums = list(re.finditer(r"(?:the number\s+)?(-?\d+)", full[:mo.start()]))
-                if nums:
-                    n = nums[-1]
-                    op = "gte" if mo.group(1) == "more" else "lte"
-                    value = int(n.group(1))
-                    fact_text = full[:n.start()] + " NUM " + full[n.end():mo.start()] + " " + full[mo.end():]
+                cands.append((m.start(), o, int(m.group(1)), full[:m.start()] + " " + kept + " " + full[m.end():]))
+        for mo in re.finditer(r"\bor (more|less|fewer)\b", full):
+            nums = list(re.finditer(r"(?:the number\s+)?(-?\d+)", full[:mo.start()]))
+            if nums:
+                n = nums[-1]
+                o = "gte" if mo.group(1) == "more" else "lte"
+                cands.append((mo.start(), o, int(n.group(1)),
+                              full[:n.start()] + " NUM " + full[n.end():mo.start()] + " " + full[mo.end():]))
+        if cands:
+            _, op, value, fact_text = max(cands, key=lambda c: c[0])
     if op is None:
         m = re.search(r"\b(?:equals|is equal to|is exactly|equal to|is|was|are)\s+(the number -?\d+|the string qq\d+qq|"
                       r"qq\d+qq|-?\d+|true|false|null)\b(.*)$", full)
@@ -450,6 +451,9 @@ def key_of(t):
 
 
 def inc_of(t):
+    if re.search(r"(not counting|excluding|without counting|other than|not including) (this|the current)|"
+                 r"this one (not|isn't|is not) (counted|included)|(does not|doesn't) count|not counted", t):
+        return False
     if re.search(r"(including|counting|together with|along with|plus) (this|the current)|this one (included|counted|counts)|"
                  r"current (one|event|payment|transfer|cash-?out|card payment) (also )?(included|counted|counts)|"
                  r"(this|the current) (one|event|payment|transfer|cash-?out) (also )?counts|inclusive", t):
@@ -467,7 +471,7 @@ def kind_of(t):
                  r"reset\b.*\b(done|made|performed|carried out) (by|via|through|using)", t):
         return "last"
     if re.search(r"\bnew device (id|identifier)\b|device (they|the customer) (moved|changed|switched) to|"
-                 r"moved (their|the) account to|(switched|changed|moved) to\b|"
+                 r"moved (their|the) account to|(switched|changed|moved) to\b|new device\b.*(latest|last|most recent)|"
                  r"device (it was|they) moved to|which device|the device after", t):
         return "last"
     if re.search(r"\b(largest|biggest|highest|maximum|max|single largest|largest single)\b", t):
@@ -510,7 +514,8 @@ def feature_attrs(t):
         filt = "big"
     if re.search(r"(of|for|worth)\s+(at most\s+|no more than\s+)?100( taka)?( or less)?\b|100 taka or less|at most 100\b", t):
         filt = "small"
-    if re.search(r"never paid before|new payees?|not paid before|first[- ]time payees?|has never paid|"
+    if re.search(r"never paid before|new payees?|not paid before|first[- ]time payees?|has never paid|no first[- ]paid|"
+                 r"never been paid|first[- ]paid date (is )?(missing|null|empty)|without a first[- ]paid|"
                  r"payees? (they|the customer|this customer) (had )?never paid", t) and "TRANSFER" in types:
         filt = filt or "newpayee"
     return kind, types, special, filt
