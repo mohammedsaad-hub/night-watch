@@ -82,6 +82,15 @@ No environment variables or secrets are required.
 
 Python 3.12, FastAPI, Uvicorn. Test tooling: httpx. No database, no external services.
 
+## Credits (open-source)
+
+- [FastAPI](https://github.com/fastapi/fastapi) (MIT): HTTP framework.
+- [Uvicorn](https://github.com/encode/uvicorn) (BSD-3-Clause): ASGI server.
+- [HTTPX](https://github.com/encode/httpx) (BSD-3-Clause): HTTP client used by the test scripts only.
+- Python standard library (`asyncio`, `json`, `re`, `unicodedata`, `datetime`).
+
+No pre-trained models, datasets or external APIs are used.
+
 ## Known limitations
 
 - State is in memory; a process restart in the middle of a night loses that night.
